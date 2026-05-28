@@ -8,7 +8,6 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Tom's Dashboard">
 <link rel="apple-touch-icon" href="icon.png">
-<script async src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <title>Tom's Dashboard</title>
 <style>
 :root {
@@ -112,7 +111,7 @@ body::after {
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
 
-/* Bottom Navigation — horizontally scrollable */
+/* Bottom Navigation */
 .bottom-nav {
   position: fixed;
   bottom: 0; left: 0; right: 0;
@@ -123,49 +122,36 @@ body::after {
   -webkit-backdrop-filter: blur(24px) saturate(1.5);
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  justify-content: space-around;
+  padding: 0 2px;
   padding-bottom: env(safe-area-inset-bottom, 0);
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x proximity;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
 }
-.bottom-nav::-webkit-scrollbar { display: none; }
 .nav-tab {
-  flex: 0 0 72px;
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 8px 4px;
+  gap: 3px;
+  padding: 6px 0;
   background: transparent;
   border: none;
   cursor: pointer;
   color: var(--text-tertiary);
   font-family: var(--font);
-  font-size: 9.5px;
+  font-size: 8.5px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   transition: color 0.2s;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
-  scroll-snap-align: start;
   white-space: nowrap;
+  min-width: 0;
 }
-.nav-tab .nav-icon { font-size: 20px; transition: transform 0.2s; }
+.nav-tab .nav-icon { font-size: 17px; transition: transform 0.15s; line-height: 1; }
 .nav-tab.active { color: var(--text-primary); }
-.nav-tab.active .nav-icon { transform: scale(1.1); }
-/* Fade edges to hint scrollability */
-.bottom-nav::after {
-  content: '';
-  position: sticky;
-  right: 0;
-  flex: 0 0 24px;
-  background: linear-gradient(90deg, transparent, rgba(10,10,12,0.85));
-  pointer-events: none;
-}
+.nav-tab.active .nav-icon { transform: scale(1.12); }
 
 /* Card base */
 .card {
@@ -1154,7 +1140,6 @@ document.querySelectorAll('.nav-tab').forEach(tab => {
   tab.addEventListener('click', () => {
     document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
     tab.classList.add('active');
-    tab.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
     document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
     document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
     if (tab.dataset.tab === 'finance') renderAllNetWorth();
@@ -2185,14 +2170,22 @@ function fmtMoney(amountCHF) {
     txt.textContent = text;
   }
 
+  // Lazy-load Supabase SDK only when user actually connects
+  function loadSDK() {
+    return new Promise(function(resolve, reject) {
+      if (typeof supabase !== 'undefined' && supabase.createClient) { resolve(); return; }
+      var s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js';
+      s.onload = resolve;
+      s.onerror = function() { reject(new Error('Failed to load Supabase SDK')); };
+      document.head.appendChild(s);
+    });
+  }
+
   async function initSupabase(url, key, uid) {
     if (!url || !key || !uid) return false;
-    if (typeof supabase === 'undefined' || !supabase.createClient) {
-      console.warn('Supabase SDK not loaded — check CDN');
-      setStatus('disconnected', 'SDK missing');
-      return false;
-    }
     try {
+      await loadSDK();
       supaClient = supabase.createClient(url, key);
       syncUid = uid;
       setStatus('syncing','Connecting…');
@@ -2290,18 +2283,14 @@ function fmtMoney(amountCHF) {
     document.getElementById('settingsModal').classList.remove('open');
   });
 
-  // Auto-init on load — wait for async CDN if needed
-  (function tryInit() {
+  // Auto-init on load if config exists
+  (function() {
     const cfg = getConfig();
-    if (!cfg.url || !cfg.key || !cfg.uid) return;
-    if (typeof supabase === 'undefined' || !supabase.createClient) {
-      // SDK not loaded yet — retry in 200ms
-      setTimeout(tryInit, 200);
-      return;
+    if (cfg.url && cfg.key && cfg.uid) {
+      initSupabase(cfg.url, cfg.key, cfg.uid).then(function(ok) {
+        if (ok) { subscribeRealtime(); pullAll(); }
+      });
     }
-    initSupabase(cfg.url, cfg.key, cfg.uid).then(ok => {
-      if (ok) { subscribeRealtime(); pullAll(); }
-    });
   })();
 
   window.pcSupa = () => supaClient;
