@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Tom's Dashboard">
 <link rel="apple-touch-icon" href="icon.png">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script async src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <title>Tom's Dashboard</title>
 <style>
 :root {
@@ -630,6 +630,7 @@ body::after {
 .study-subject-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 7px; font-size: 11px; font-weight: 600; background: rgba(255,255,255,0.06); border: 1px solid var(--border); color: var(--text-secondary); }
 .study-subject-chip-del { background: transparent; border: none; color: var(--text-tertiary); cursor: pointer; font-size: 13px; padding: 0; line-height: 1; }
 .study-subject-chip-del:hover { color: var(--danger); }
+</style>
 </head>
 <body>
 
@@ -1147,6 +1148,7 @@ create trigger trg_updated_at before update on dashboard_sync
 </nav>
 
 <script>
+document.addEventListener('DOMContentLoaded', function() {
 // ===== TAB NAVIGATION =====
 document.querySelectorAll('.nav-tab').forEach(tab => {
   tab.addEventListener('click', () => {
@@ -1166,6 +1168,8 @@ document.querySelectorAll('.nav-tab').forEach(tab => {
 // ===== STORAGE HELPERS =====
 const LS_get = (k) => { try { const r = localStorage.getItem(k); return r == null ? null : JSON.parse(r); } catch { return null; } };
 const LS_set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+window.LS_get = LS_get;
+window.LS_set = LS_set;
 
 let exchangeRates = { AUD: 1, CHF: 1, USD: 1, EUR: 1, GBP: 1 };
 (async () => {
@@ -2183,11 +2187,15 @@ function fmtMoney(amountCHF) {
 
   async function initSupabase(url, key, uid) {
     if (!url || !key || !uid) return false;
+    if (typeof supabase === 'undefined' || !supabase.createClient) {
+      console.warn('Supabase SDK not loaded — check CDN');
+      setStatus('disconnected', 'SDK missing');
+      return false;
+    }
     try {
       supaClient = supabase.createClient(url, key);
       syncUid = uid;
       setStatus('syncing','Connecting…');
-      // Test connection
       const { error } = await supaClient.from('dashboard_sync').select('key').eq('user_id',uid).limit(1);
       if (error) throw error;
       setStatus('connected','Synced');
@@ -2241,14 +2249,15 @@ function fmtMoney(amountCHF) {
       .subscribe();
   }
 
-  // Debounced push on any localStorage write
-  const origLSSet = window.LS_set;
+  // Debounced push on any localStorage write — wraps window.LS_set
+  const _origLS = window.LS_set;
   window.LS_set = function(k, v) {
-    origLSSet(k, v);
-    if (!supaClient) return;
+    _origLS(k, v);
+    if (!supaClient || !syncUid) return;
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => {
-      supaClient.from('dashboard_sync').upsert([{ user_id: syncUid, key: k, value: LS_get(k) }], { onConflict:'user_id,key' }).then(({error})=>{ if(!error) setStatus('connected','Synced '+new Date().toLocaleTimeString('en-AU',{hour:'2-digit',minute:'2-digit'})); });
+      supaClient.from('dashboard_sync').upsert([{ user_id: syncUid, key: k, value: window.LS_get(k) }], { onConflict:'user_id,key' })
+        .then(({error}) => { if(!error) setStatus('connected','Synced '+new Date().toLocaleTimeString('en-AU',{hour:'2-digit',minute:'2-digit'})); });
     }, 1200);
   };
 
@@ -2281,13 +2290,18 @@ function fmtMoney(amountCHF) {
     document.getElementById('settingsModal').classList.remove('open');
   });
 
-  // Auto-init on load
-  (async () => {
+  // Auto-init on load — wait for async CDN if needed
+  (function tryInit() {
     const cfg = getConfig();
-    if (cfg.url && cfg.key && cfg.uid) {
-      const ok = await initSupabase(cfg.url, cfg.key, cfg.uid);
-      if (ok) { subscribeRealtime(); await pullAll(); }
+    if (!cfg.url || !cfg.key || !cfg.uid) return;
+    if (typeof supabase === 'undefined' || !supabase.createClient) {
+      // SDK not loaded yet — retry in 200ms
+      setTimeout(tryInit, 200);
+      return;
     }
+    initSupabase(cfg.url, cfg.key, cfg.uid).then(ok => {
+      if (ok) { subscribeRealtime(); pullAll(); }
+    });
   })();
 
   window.pcSupa = () => supaClient;
@@ -2464,6 +2478,8 @@ function fmtMoney(amountCHF) {
   window.renderStudy = renderStudy;
   renderStudy();
 })();
+
+}); // DOMContentLoaded
 </script>
 </body>
 </html>
